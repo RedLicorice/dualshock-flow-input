@@ -1,0 +1,19 @@
+[Unit]
+Description=Flow: the gamepad as a keyboard
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=notify
+ExecStart=@BIN@
+EnvironmentFile=-%h/.config/flow/flow.env
+Restart=on-failure
+RestartSec=2
+# the daemon pings from its main loop; if it hangs, systemd kills it and the kernel drops the pad grab with it
+WatchdogSec=15
+NotifyAccess=main
+MemoryHigh=150M
+MemoryMax=300M
+
+[Install]
+WantedBy=graphical-session.target
