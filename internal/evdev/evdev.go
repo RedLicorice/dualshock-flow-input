@@ -98,6 +98,27 @@ func (d *Device) AbsRange(axis uint16) (min, max int32, err error) {
 	return info[1], info[2], nil
 }
 
+// ioc builds a read ioctl number for the 'E' (evdev) family: _IOC(_IOC_READ, 'E', nr, size).
+func ioc(nr, size uintptr) uintptr { return 2<<30 | size<<16 | 'E'<<8 | nr }
+
+// AbsValue is the axis' value right now (EVIOCGABS), whatever events were lost on the way.
+func (d *Device) AbsValue(axis uint16) (int32, error) {
+	var info [6]int32
+	if err := d.ioctl(ioc(0x40+uintptr(axis), 24), uintptr(unsafe.Pointer(&info[0]))); err != nil {
+		return 0, err
+	}
+	return info[0], nil
+}
+
+// KeyState is the set of keys and buttons held right now (EVIOCGKEY), as a bitmap indexed by key code.
+func (d *Device) KeyState() ([]byte, error) {
+	bits := make([]byte, 96) // KEY_MAX 0x2ff
+	if err := d.ioctl(ioc(0x18, uintptr(len(bits))), uintptr(unsafe.Pointer(&bits[0]))); err != nil {
+		return nil, err
+	}
+	return bits, nil
+}
+
 // FindByName looks through /proc/bus/input/devices for an input device with exactly this name and returns its event node.
 func FindByName(name string) (string, error) {
 	raw, err := os.ReadFile("/proc/bus/input/devices")

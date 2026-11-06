@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -58,24 +59,22 @@ func watchPad(name string, out chan<- padMsg, stop <-chan struct{}) {
 		}
 		log.Printf("pad: %s", path)
 		out <- padMsg{dev: dev}
-		var st pad.State
+		var tr pad.Tracker
 		buf := make([]byte, evdev.BufSize)
-		changed := false
 		for {
 			evs, err := dev.Read(buf)
 			if err != nil {
 				break
 			}
 			for _, e := range evs {
-				if e.Type == 0 { // EV_SYN: a whole report is in
-					if changed {
-						out <- padMsg{st: st}
-						changed = false
-					}
-					continue
+				emit, resync := tr.Event(e.Type, e.Code, e.Value)
+				if resync { // the kernel dropped events (we were too slow): ask the pad what is really held
+					log.Printf("pad: events were dropped, resyncing")
+					reloadFrom(dev, &tr.State)
+					emit = true
 				}
-				if st.Apply(e.Type, e.Code, e.Value) {
-					changed = true
+				if emit {
+					out <- padMsg{st: tr.State}
 				}
 			}
 		}
@@ -83,6 +82,105 @@ func watchPad(name string, out chan<- padMsg, stop <-chan struct{}) {
 		out <- padMsg{gone: true}
 		log.Printf("pad: gone")
 	}
+}
+
+// drawLoop owns the overlay and the renderer: it shows the newest frame at most every frameEvery, skips a frame that
+// would look the same as the last one drawn, and takes the overlay off the screen when stop closes.
+func drawLoop(frames <-chan app.Frame, stop <-chan struct{}, done chan<- struct{}, store *config.Store, rend *render.Renderer) {
+	var ov wl.Overlay
+	defer close(done)
+	defer ov.Close()
+	var (
+		frame     app.Frame
+		shown     app.Frame // what is on screen (valid when haveShown)
+		haveShown bool
+		dirty     bool
+		lastDraw  time.Time
+		lastWarn  time.Time
+	)
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	draw := func(now time.Time) {
+		if frame.Screen == app.Hidden {
+			if ov.Visible() {
+				ov.Hide()
+				rend.Release()
+			}
+			dirty, haveShown = false, false
+			return
+		}
+		set := store.Get()
+		rend.SetScale(set.Scale)
+		rend.SetZoom(set.Zoom)
+		var sc render.Scene
+		if frame.Screen == app.MenuScreen {
+			sc = rend.Menu(frame.Menu)
+		} else {
+			sc = rend.Wheels(frame.Wheels, frame.Pad)
+		}
+		err := ov.Show(wl.Placement{W: sc.W, H: sc.H, Scale: set.Scale, Anchor: sc.Anchor, Margin: sc.Margin}, sc.Img)
+		switch err {
+		case nil:
+			dirty, lastDraw, shown, haveShown = false, now, frame, true
+		case wl.ErrBusy: // both buffers are still with the compositor: next tick
+		default:
+			dirty = false
+			if time.Since(lastWarn) > 10*time.Second {
+				lastWarn = time.Now()
+				log.Printf("overlay: %v", err)
+			}
+		}
+	}
+	for {
+		select {
+		case f := <-frames:
+			frame = f
+			switch {
+			case f.Screen == app.Hidden:
+				draw(time.Now()) // hiding is immediate
+			case !haveShown || !reflect.DeepEqual(f, shown):
+				dirty = true
+			}
+		case <-timer.C:
+		case <-stop:
+			return
+		}
+		now := time.Now()
+		if dirty && now.Sub(lastDraw) >= frameEvery {
+			draw(now)
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		if dirty {
+			due := frameEvery - now.Sub(lastDraw)
+			if due < time.Millisecond {
+				due = time.Millisecond
+			}
+			timer.Reset(due)
+		} else {
+			timer.Reset(time.Hour)
+		}
+	}
+}
+
+// reloadFrom sets st from what the pad reports right now, after the kernel lost events.
+func reloadFrom(dev *evdev.Device, st *pad.State) {
+	bits, err := dev.KeyState()
+	if err != nil {
+		log.Printf("pad: reading the held buttons: %v", err)
+		bits = make([]byte, 96) // nothing held is the safe guess: a stuck key is worse than a missed one
+	}
+	st.Reload(
+		func(code uint16) bool { return int(code/8) < len(bits) && bits[code/8]&(1<<(code%8)) != 0 },
+		func(code uint16) (int32, bool) {
+			v, err := dev.AbsValue(code)
+			return v, err == nil
+		},
+	)
 }
 
 func main() {
@@ -118,9 +216,6 @@ func run(env config.Env, store *config.Store, m *model.Model, fonts render.Fonts
 
 	core := app.New(store, m)
 	rend := render.New(fonts, store.Get().Scale)
-	var ov wl.Overlay
-	defer ov.Close()
-
 	stop := make(chan struct{})
 	padCh := make(chan padMsg, 64)
 	go watchPad(env.PadName, padCh, stop)
@@ -139,9 +234,6 @@ func run(env config.Env, store *config.Store, m *model.Model, fonts render.Fonts
 		dev      *evdev.Device
 		last     pad.State
 		grabbed  bool
-		frame    app.Frame
-		dirty    bool
-		lastDraw time.Time
 		lastWarn time.Time
 	)
 	warn := func(format string, a ...any) {
@@ -150,35 +242,11 @@ func run(env config.Env, store *config.Store, m *model.Model, fonts render.Fonts
 			log.Printf(format, a...)
 		}
 	}
-	draw := func(now time.Time) {
-		switch frame.Screen {
-		case app.Hidden:
-			if ov.Visible() {
-				ov.Hide()
-				rend.Release()
-			}
-			dirty = false
-			return
-		}
-		rend.SetScale(store.Get().Scale)
-		rend.SetZoom(store.Get().Zoom)
-		var sc render.Scene
-		if frame.Screen == app.MenuScreen {
-			sc = rend.Menu(frame.Menu)
-		} else {
-			sc = rend.Wheels(frame.Wheels, frame.Pad)
-		}
-		err := ov.Show(wl.Placement{W: sc.W, H: sc.H, Scale: store.Get().Scale, Anchor: sc.Anchor, Margin: sc.Margin}, sc.Img)
-		switch err {
-		case nil:
-			dirty = false
-			lastDraw = now
-		case wl.ErrBusy: // both buffers are still with the compositor: next tick
-		default:
-			dirty = false
-			warn("overlay: %v", err)
-		}
-	}
+	// The picture is drawn on its own goroutine: talking to the compositor can take seconds (a busy or restarting
+	// KWin), and the pad must never wait for it. Only the newest frame matters, so the channel holds one.
+	frames := make(chan app.Frame, 1)
+	drawn := make(chan struct{})
+	go drawLoop(frames, stop, drawn, store, rend)
 	apply := func(f app.Frame, now time.Time) (quit bool) {
 		for _, s := range f.Strokes {
 			if err := kb.Tap(s); err != nil {
@@ -192,17 +260,27 @@ func run(env config.Env, store *config.Store, m *model.Model, fonts render.Fonts
 				grabbed = f.Grab
 			}
 		}
-		prevScreen := frame.Screen
-		frame = f
-		if f.Screen == app.Hidden && prevScreen != app.Hidden {
-			draw(now) // hiding is immediate
-		} else if f.Screen != app.Hidden {
-			dirty = true
+		f.Strokes = nil // typed: the picture does not need them
+		select {
+		case frames <- f:
+		default: // an older frame is still waiting: replace it
+			select {
+			case <-frames:
+			default:
+			}
+			select {
+			case frames <- f:
+			default:
+			}
 		}
 		return f.Quit
 	}
 	shutdown := func() {
 		close(stop)
+		select { // let the overlay come off the screen
+		case <-drawn:
+		case <-time.After(time.Second):
+		}
 		if dev != nil {
 			dev.Grab(false)
 			dev.Close()
@@ -249,21 +327,8 @@ func run(env config.Env, store *config.Store, m *model.Model, fonts render.Fonts
 			shutdown()
 			return
 		}
-		now := time.Now()
-		if dirty && now.Sub(lastDraw) >= frameEvery {
-			draw(now)
-		}
-		// sleep until something needs us: a key repeat, the overlay lingering out, a pending redraw
-		wait, ok := core.Wake(now)
-		if dirty {
-			due := frameEvery - now.Sub(lastDraw)
-			if due < time.Millisecond {
-				due = time.Millisecond
-			}
-			if !ok || due < wait {
-				wait, ok = due, true
-			}
-		}
+		// sleep until something needs us: a key repeat or the overlay lingering out
+		wait, ok := core.Wake(time.Now())
 		if !timer.Stop() {
 			select {
 			case <-timer.C:
