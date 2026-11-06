@@ -57,6 +57,19 @@ deploy/install.sh "/path/to/book.epub"     # builds, installs the unit (stopped)
 
 The model is derived from your own texts and lives in `~/.local/share/flow/` (the texts are never copied).
 
+### Your own vocabulary
+
+```
+deploy/sessions-text.py                    # your messages from the OpenCode database -> FLOW_VOCAB (default ~/.local/share/flow/vocab.txt, mode 0600)
+systemctl --user stop flow                 # the daemon rewrites the user layer when it quits
+go run ./cmd/flowtrain -user "$HOME/.local/share/flow/vocab.txt"
+systemctl --user start flow
+```
+
+Words and word pairs you wrote at least twice go into the user layer (`FLOW_USER`), which outranks the book. It adds to
+what is there: run it once, or from a fresh user file. `vocab.txt` holds your own words; keep it out of every repo.
+Known gap: an English contraction splits at the apostrophe (`can't` is `can'` then `t`), like an Italian elision.
+
 ## What is verified, what is not
 
 - Unit tests: engine, model, menu, app logic, pad codes (checked against the real DualSense), key codes (checked

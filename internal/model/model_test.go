@@ -88,6 +88,20 @@ func TestLearnPutsYourWordsFirst(t *testing.T) {
 	}
 }
 
+func TestSeedUserKeepsRepeatedWordsOnly(t *testing.T) {
+	m := trained()
+	words, pairs := m.SeedUser("il giardino. il giardino. un refactor", 2)
+	if words != 2 || pairs != 2 { // "il", "giardino" and the pairs " il", "il giardino"
+		t.Fatalf("want 2 words and 2 pairs, got %d and %d", words, pairs)
+	}
+	if c := m.Suggest("il", "g", 3); c[0].Word != "giardino" {
+		t.Fatalf("a seeded word should lead, got %+v", c)
+	}
+	if c := m.Suggest("", "refa", 3); len(c) != 0 {
+		t.Fatalf("a word seen once is not seeded, got %+v", c)
+	}
+}
+
 func TestSaveLoad(t *testing.T) {
 	m := trained()
 	p := filepath.Join(t.TempDir(), "m.gob")

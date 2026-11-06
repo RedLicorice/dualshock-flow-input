@@ -135,9 +135,39 @@ func eval(text string) {
 	fmt.Printf("gestures per character: %.2f   (typing every letter and a space would be 1.00)\n", float64(gestures)/float64(plain))
 }
 
+// seedUser adds the words of texts you wrote (see deploy/sessions-text.py) to the user layer, FLOW_USER. Stop the
+// daemon first: it writes its own copy of that file when it quits.
+func seedUser(env config.Env, files []string) {
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: flowtrain -user vocab.txt [more.txt ...]")
+		os.Exit(2)
+	}
+	m := model.Empty()
+	m.LoadUser(env.User)
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		w, p := m.SeedUser(string(raw), 2)
+		fmt.Printf("read %s: %d words and %d word pairs seen at least twice\n", filepath.Base(f), w, p)
+	}
+	if err := m.SaveUser(env.User); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	st, _ := os.Stat(env.User)
+	fmt.Printf("user layer -> %s (%.1f MB)\n", env.User, float64(st.Size())/1e6)
+}
+
 func main() {
 	env := config.FromEnv()
 	files := os.Args[1:]
+	if len(files) > 0 && files[0] == "-user" {
+		seedUser(env, files[1:])
+		return
+	}
 	doEval := false
 	if len(files) > 0 && files[0] == "-eval" {
 		doEval, files = true, files[1:]

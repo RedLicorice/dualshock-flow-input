@@ -128,6 +128,39 @@ func (m *Model) Learn(prev, word string) {
 	m.mu.Unlock()
 }
 
+// SeedUser counts the words of a text you wrote into the user layer, so your own vocabulary leads from the first
+// day. Words and pairs seen fewer than min times are skipped: in a long history they are mostly typos and pastes.
+// It adds to what is there, so seed once (or from a fresh user file).
+func (m *Model) SeedUser(text string, min uint32) (words, pairs int) {
+	uni := map[string]uint32{}
+	bi := map[string]uint32{}
+	prev := ""
+	for _, t := range Tokens(text) {
+		if t == "" {
+			prev = ""
+			continue
+		}
+		uni[t]++
+		bi[prev+" "+t]++
+		prev = t
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for w, n := range uni {
+		if n >= min {
+			m.user.Uni[w] += n
+			words++
+		}
+	}
+	for k, n := range bi {
+		if n >= min {
+			m.user.Bi[k] += n
+			pairs++
+		}
+	}
+	return words, pairs
+}
+
 // rng is the range of word ids that start with prefix.
 func (m *Model) rng(prefix string) (lo, hi int) {
 	lo = sort.SearchStrings(m.Words, prefix)
