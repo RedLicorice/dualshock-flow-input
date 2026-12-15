@@ -1,10 +1,53 @@
-# Flow
+<div align="center">
 
-The gamepad as a keyboard for the whole desktop. A systemd user service reads the DualSense (evdev), types into every
-app through a virtual keyboard (uinput), and shows overlays through the compositor (Wayland layer-shell). One static Go
-binary, no cgo, about 9 MB of RAM and no CPU while idle.
+# 🎮 DualShock Flow Input
 
-## Using it
+### Type anywhere on your Linux desktop with a PlayStation controller. No keyboard needed.
+
+![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-only-FCC624?logo=linux&logoColor=black)
+![Wayland](https://img.shields.io/badge/Wayland-layer--shell-FFBC00?logo=wayland&logoColor=black)
+![No cgo](https://img.shields.io/badge/cgo-none-success)
+![RAM](https://img.shields.io/badge/RAM-~9%20MB-blueviolet)
+![PlayStation](https://img.shields.io/badge/DualSense-ready-003791?logo=playstation&logoColor=white)
+
+<img src="docs/img/wheels.png" alt="Flow's letter wheel and word wheel over a text field" width="820">
+
+*Left stick: the 8 likeliest next letters. Right stick: the words that finish what you started.*
+
+</div>
+
+---
+
+## ✨ Why Flow
+
+- ⌨️ **Types into every app.** Flow is a virtual keyboard (uinput), so terminals, browsers, editors and chats all just work.
+- 🧠 **Predicts as you go.** A compact Italian language model puts the likeliest letters and words under your thumbs, and a
+  small user layer learns your own vocabulary while you type.
+- 🪶 **Featherweight.** One static Go binary with no cgo. It uses about 9 MB of RAM and no CPU while idle.
+- 🖼️ **Native overlays.** The wheels and the menu are drawn through Wayland layer-shell, on top of everything, without
+  stealing focus.
+- 🎯 **Game mode included.** Press PS: the pad goes back to your games and Steam, and Flow only listens for the next PS.
+- 🛡️ **Runs as a systemd user service** with a watchdog, so a hang can never leave your controller grabbed.
+
+<div align="center">
+<img src="docs/img/wheels-words.png" alt="Word wheel after a word" width="400">
+<img src="docs/img/menu.png" alt="The PS-button menu" width="300">
+</div>
+
+## 🚀 Quick start
+
+```bash
+git clone https://github.com/RedLicorice/dualshock-flow-input
+cd dualshock-flow-input
+deploy/install.sh "/path/to/a/book.epub"   # build, install the user service, train the model on a text you own
+systemctl --user start flow
+```
+
+Needs Go 1.26+, a Wayland compositor with `zwlr_layer_shell_v1` (KDE Plasma, Sway, Hyprland...) and write access to
+`/dev/uinput`.
+
+## 🕹️ Controls
 
 `systemctl --user start flow` (stop: `stop`; at login: `enable`). The PS button opens the menu from any mode.
 
@@ -30,7 +73,7 @@ binary, no cgo, about 9 MB of RAM and no CPU while idle.
 
 Punctuation takes the space the last word left and adds its own ("ciao ." -> "ciao. "). Switch it off in the menu.
 
-## Layout of the code
+## 🧩 Layout of the code
 
 | Path | What |
 |---|---|
@@ -48,7 +91,7 @@ Punctuation takes the space the last word left and adds its own ("ciao ." -> "ci
 
 Places and names are configuration, never hard-coded: see `deploy/flow.env.example` (`~/.config/flow/flow.env`).
 
-## Build, test, install
+## 🔧 Build, test, install
 
 ```
 go test ./...
@@ -70,7 +113,7 @@ Words and word pairs you wrote at least twice go into the user layer (`FLOW_USER
 what is there: run it once, or from a fresh user file. `vocab.txt` holds your own words; keep it out of every repo.
 Known gap: an English contraction splits at the apostrophe (`can't` is `can'` then `t`), like an Italian elision.
 
-## What is verified, what is not
+## ✅ What is verified, what is not
 
 - Unit tests: engine, model, menu, app logic, pad codes (checked against the real DualSense), key codes (checked
   against `xkb/symbols/it`), uinput encoding.
