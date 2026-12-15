@@ -2,7 +2,7 @@
 
 The gamepad as a keyboard for the whole desktop. A systemd user service reads the DualSense (evdev), types into every
 app through a virtual keyboard (uinput), and shows overlays through the compositor (Wayland layer-shell). One static Go
-binary, no cgo, about 9 MB of RAM and no CPU while idle. The browser game in `../src` is a separate project.
+binary, no cgo, about 9 MB of RAM and no CPU while idle.
 
 ## Using it
 
